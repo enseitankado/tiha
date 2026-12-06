@@ -599,13 +599,9 @@ def diagnose(tgt, down_since=None):
         ctx.append(f"Kesinti: {datetime.fromtimestamp(down_since).strftime('%d.%m %H:%M')}'dan beri "
                    f"({hhmm(time.time() - down_since)})")
     lines += ctx
-    # ntfy gövde sınırı: önce bağlam satırları kısaltılır, teşhis ve öneri kalır.
+    # Tam gövde döner; ntfy gövde sınırına sığdırma gönderim anında yapılır
+    # (fit_body), tamamı ayrıca paste servisine yüklenir.
     body = "\n".join(lines)
-    while len(body.encode("utf-8")) > MAX_BODY and len(lines) > 3:
-        lines.pop()
-        body = "\n".join(lines)
-    if len(body.encode("utf-8")) > MAX_BODY:
-        body = body.encode("utf-8")[:MAX_BODY].decode("utf-8", "ignore")
     since = f" {hhmm(time.time() - down_since)}'dır" if down_since else ""
     if code == "TAMAM":
         title = f"{hostname}: {host} log sunucusuna ulaşılıyor (TAMAM)"
@@ -616,10 +612,85 @@ def diagnose(tgt, down_since=None):
     return code, title[:200], body, priority
 
 
-def send(cfg, title, body, priority):
+def fit_body(body):
+    """ntfy gövde sınırına sığdırır: önce bağlam satırları atılır, teşhis kalır."""
+    lines = body.split("\n")
+    out = body
+    while len(out.encode("utf-8")) > MAX_BODY and len(lines) > 3:
+        lines.pop()
+        out = "\n".join(lines)
+    if len(out.encode("utf-8")) > MAX_BODY:
+        out = out.encode("utf-8")[:MAX_BODY].decode("utf-8", "ignore")
+    return out
+
+
+# Ayrıntılı teşhis ntfy gövdesine her zaman sığmaz; tamamı bir paste
+# servisine yüklenip bağlantısı bildirime eklenir. paste.rs erişilemezse
+# (güvenlik duvarı, servis dışı) sırayla katb.in ve termbin.com denenir.
+PASTE_UA = "tiha-log-watch"
+
+
+def _paste_rs(text, timeout):
+    req = urllib.request.Request(
+        "https://paste.rs", data=text.encode("utf-8", "replace"), method="POST",
+        headers={"Content-Type": "text/plain; charset=utf-8", "User-Agent": PASTE_UA})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        url = r.read().decode("utf-8", "replace").strip()
+    if url.startswith("http"):
+        return url
+    raise ValueError("geçersiz yanıt")
+
+
+def _katbin(text, timeout):
+    data = json.dumps({"paste": {"content": text}}).encode("utf-8")
+    req = urllib.request.Request(
+        "https://katb.in/api/paste", data=data, method="POST",
+        headers={"Content-Type": "application/json", "User-Agent": PASTE_UA})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        doc = json.loads(r.read().decode("utf-8", "replace"))
+    if doc.get("id"):
+        return "https://katb.in/" + doc["id"]
+    raise ValueError("kimlik yok")
+
+
+def _termbin(text, timeout):
+    with socket.create_connection(("termbin.com", 9999), timeout=timeout) as s:
+        s.sendall(text.encode("utf-8", "replace"))
+        s.shutdown(socket.SHUT_WR)
+        buf = b""
+        while len(buf) < 4096:
+            chunk = s.recv(256)
+            if not chunk:
+                break
+            buf += chunk
+    url = buf.decode("utf-8", "replace").strip().strip("\x00").strip()
+    if url.startswith("http"):
+        return url
+    raise ValueError("geçersiz yanıt")
+
+
+def upload_paste(text, timeout=12):
+    """Metni sağlıklı erişilen ilk paste servisine yükler. (ok, url, hata).
+
+    Sıra: paste.rs, katb.in, termbin.com.
+    """
+    last = "servis yok"
+    for name, fn in (("paste.rs", _paste_rs), ("katb.in", _katbin),
+                     ("termbin.com", _termbin)):
+        try:
+            return True, fn(text, timeout), None
+        except Exception as exc:
+            last = f"{name}: {exc}"
+    return False, None, last
+
+
+def send(cfg, title, body, priority, click=None):
     server = (cfg.get("server") or "https://ntfy.sh").rstrip("/")
-    payload = json.dumps({"topic": cfg["topic"], "title": title, "message": body,
-                          "priority": priority, "tags": ["warning", "satellite"]}).encode("utf-8")
+    msg = {"topic": cfg["topic"], "title": title, "message": body,
+           "priority": priority, "tags": ["warning", "satellite"]}
+    if click:
+        msg["click"] = click
+    payload = json.dumps(msg).encode("utf-8")
     req = urllib.request.Request(server, data=payload, method="POST",
                                  headers={"Content-Type": "application/json",
                                           "User-Agent": "tiha-log-watch"})
@@ -654,7 +725,11 @@ def main(argv):
             if not cfg.get("topic"):
                 print("\nntfy konusu ayarlı değil; gönderilmedi.")
                 return 1
-            ok, info = send(cfg, title, body, prio)
+            pok, purl, _ = upload_paste(title + "\n\n" + body)
+            msg = fit_body(body)
+            if pok:
+                msg += "\n\nAyrıntılı teşhis: " + purl
+            ok, info = send(cfg, title, msg, prio, click=purl if pok else None)
             print(f"\nntfy: {'gönderildi' if ok else 'gönderilemedi'} ({info})")
             return 0 if ok else 1
         return 0
@@ -679,7 +754,11 @@ def main(argv):
     if "--no-delay" not in argv:
         time.sleep(random.uniform(0, 600))
     code, title, body, prio = diagnose(tgt, down)
-    ok, info = send(cfg, title, body, prio)
+    pok, purl, _ = upload_paste(title + "\n\n" + body)
+    msg = fit_body(body)
+    if pok:
+        msg += "\n\nAyrıntılı teşhis: " + purl
+    ok, info = send(cfg, title, msg, prio, click=purl if pok else None)
     if ok:
         state["last_sent"] = time.time()
         save_state(state)

@@ -2724,9 +2724,11 @@ seçenek açıkken tahta 15 dakikada bir sunucuyu dener; 60 dakika boyunca \
 ulaşamazsa nedenini kendisi teşhis eder (log servisi, ağ bağlantısı, ad \
 çözümü / mDNS, yönlendirme, sunucunun yanıtı, güvenlik duvarı) ve sonucu \
 internet üzerinden ntfy.sh'deki konuya kısa bir bildirim olarak gönderir. \
-Telefonunuza ntfy uygulamasını kurup konuya abone olursanız bildirim \
-telefona düşer. Tahta başına günde en fazla bir bildirim gider; sorun \
-düzelince bildirim gönderilmez.\
+Ayrıntılı teşhis bildirimin içine sığmayacağı için bir paylaşım servisine \
+(paste.rs; erişilemezse sırayla katb.in, termbin.com) yüklenir ve \
+bağlantısı bildirime eklenir. Telefonunuza ntfy uygulamasını kurup konuya \
+abone olursanız bildirim telefona düşer. Tahta başına günde en fazla bir \
+bildirim gider; sorun düzelince bildirim gönderilmez.\
 """
 help_more = """\
 Bildirimde yalnız ağ ve servis durumu bulunur (tahtanın adı, MAC ve IP \
