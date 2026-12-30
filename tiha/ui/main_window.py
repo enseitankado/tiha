@@ -88,13 +88,13 @@ _CREDITS_SECTIONS: tuple[dict, ...] = (
             ),
             (
                 t("ui.credits.items.eta_otp_cli.name"),
-                "https://github.com/pardus/eta-otp-cli",
+                "https://github.com/enseitankado/eta-otp-cli",
                 t("ui.credits.items.eta_otp_cli.license"),
                 t("ui.credits.items.eta_otp_cli.desc"),
             ),
             (
                 t("ui.credits.items.eta_112.name"),
-                "https://github.com/pardus/eta-112",
+                "https://github.com/enseitankado/eta-112",
                 t("ui.credits.items.eta_112.license"),
                 t("ui.credits.items.eta_112.desc"),
             ),
